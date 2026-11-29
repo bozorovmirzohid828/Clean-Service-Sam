@@ -334,18 +334,21 @@ async def select_cleaning_service(callback: types.CallbackQuery, state: FSMConte
 
     await state.update_data(service_key=srv_key)
     await state.set_state(OrderStates.waiting_area)
+
+    bonus_hint = ""
+    if srv_key == "basic":
+        bonus_hint = "\n🎁 <b>Бонус:</b> 50 м² ва ундан юқори майдонга қўшимча балкон/зона тозалаш совға"
+
+    msg_text = (
+        f"Танланди: <b>{srv['title']}</b> ({srv['price']:,} сўм/{srv['unit']})"
+        f"{bonus_hint}\n\n"
+        f"Майдонни ({srv['unit']}) рақамда киритинг (масалан: <code>75</code>):"
+    )
+
     try:
-        await callback.message.edit_text(
-            f"Танланди: <b>{srv['title']}</b> ({srv['price']:,} сўм/{srv['unit']})\n\n"
-            f"Майдонни ({srv['unit']}) рақамда киритинг (масалан: <code>75</code>):",
-            parse_mode="HTML",
-        )
+        await callback.message.edit_text(msg_text, parse_mode="HTML")
     except Exception:
-        await callback.message.answer(
-            f"Танланди: <b>{srv['title']}</b> ({srv['price']:,} сўм/{srv['unit']})\n\n"
-            f"Майдонни ({srv['unit']}) рақамда киритинг (масалан: <code>75</code>):",
-            parse_mode="HTML",
-        )
+        await callback.message.answer(msg_text, parse_mode="HTML")
     await callback.answer()
 
 
