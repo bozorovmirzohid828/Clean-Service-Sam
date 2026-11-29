@@ -1,22 +1,23 @@
+import logging
 import os
-from datetime import datetime
 import psycopg2
-from aiogram import Router, F, types, Bot
+from aiogram import Bot, F, Router, types
+from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import StatesGroup, State
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
-    InlineKeyboardMarkup,
     InlineKeyboardButton,
-    ReplyKeyboardMarkup,
+    InlineKeyboardMarkup,
     KeyboardButton,
+    ReplyKeyboardMarkup,
     ReplyKeyboardRemove,
 )
 
+logger = logging.getLogger(__name__)
 router = Router()
 
 # Админ ёки диспетчер Telegram ID си
 ADMIN_CHAT_ID = int(os.getenv("CLEANING_ADMIN_ID", os.getenv("ADMIN_ID", "2127846653")))
-DATABASE_URL = os.getenv("DATABASE_URL", "")
 
 # 1. Клининг хизматлари (м² асосида)
 CLEANING_SERVICES = {
@@ -56,17 +57,23 @@ class OrderStates(StatesGroup):
 
 
 # --- POSTGRESQL БАЗА ФУНКЦИЯЛАРИ ---
+def _get_database_url() -> str:
+    return (os.getenv("DATABASE_URL") or "").strip()
+
+
 def _get_pg_conn():
-    if not DATABASE_URL:
+    db_url = _get_database_url()
+    if not db_url:
         raise RuntimeError("DATABASE_URL муҳит ўзгарувчиси топилмади!")
-    return psycopg2.connect(DATABASE_URL)
+    return psycopg2.connect(db_url)
 
 
 def init_cleaning_db():
     conn = _get_pg_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute("""
+            cur.execute(
+                """
                 CREATE TABLE IF NOT EXISTS cleaning_orders (
                     id SERIAL PRIMARY KEY,
                     user_id BIGINT NOT NULL,
@@ -81,7 +88,8 @@ def init_cleaning_db():
                     status TEXT NOT NULL DEFAULT 'new',
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
-            """)
+                """
+            )
         conn.commit()
     finally:
         conn.close()
@@ -176,8 +184,9 @@ def get_user_cleaning_orders(user_id: int, limit: int = 10) -> list[dict]:
 async def on_cleaning_startup():
     try:
         init_cleaning_db()
+        logger.info("CLEANING DB initialized successfully.")
     except Exception as e:
-        print("CLEANING DB INIT ERROR:", e)
+        logger.error("CLEANING DB INIT ERROR: %s", e)
 
 
 # --- КЛАВИАТУРАЛАР ВА ҲИСОБ-КИТОБ ---
@@ -206,12 +215,14 @@ def _extras_inline_kb(selected_extras: list[str]) -> InlineKeyboardMarkup:
     rows = []
     for key, item in EXTRA_OPTIONS.items():
         mark = "✅ " if key in selected_extras else ""
-        rows.append([
-            InlineKeyboardButton(
-                text=f"{mark}{item['title']} (+{item['price']:,} сўм)",
-                callback_data=f"toggle_ext:{key}",
-            )
-        ])
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"{mark}{item['title']} (+{item['price']:,} сўм)",
+                    callback_data=f"toggle_ext:{key}",
+                )
+            ]
+        )
     rows.append([InlineKeyboardButton(text="➡️ Давом этиш", callback_data="extras_done")])
     rows.append([InlineKeyboardButton(text="❌ Бекор қилиш", callback_data="cancel_order")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -222,12 +233,14 @@ def _shop_inline_kb(cart: dict[str, int]) -> InlineKeyboardMarkup:
     for key, prod in SHOP_PRODUCTS.items():
         qty = cart.get(key, 0)
         qty_label = f" (саватда: {qty})" if qty > 0 else ""
-        rows.append([
-            InlineKeyboardButton(
-                text=f"➕ {prod['title']} — {prod['price']:,} сўм{qty_label}",
-                callback_data=f"add_prod:{key}",
-            )
-        ])
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"➕ {prod['title']} — {prod['price']:,} сўм{qty_label}",
+                    callback_data=f"add_prod:{key}",
+                )
+            ]
+        )
     if cart:
         rows.append([InlineKeyboardButton(text="✅ Саватни расмийлаштириш", callback_data="checkout_cart")])
         rows.append([InlineKeyboardButton(text="🗑 Саватни тозалаш", callback_data="clear_cart")])
@@ -256,33 +269,37 @@ def _calc_order_total(data: dict) -> tuple[int, list[str]]:
 
     order_type = data.get("order_type")
     if order_type == "cleaning":
-        srv = CLEANING_SERVICES[data["service_key"]]
-        area = float(data["area"])
-        srv_sum = int(round(area * srv["price"]))
-        total += srv_sum
-        lines.append(f"• {srv['title']} ({area:g} {srv['unit']} × {srv['price']:,} сўм) = {srv_sum:,} сўм")
+        srv = CLEANING_SERVICES.get(data.get("service_key", ""))
+        if srv and data.get("area") is not None:
+            area = float(data["area"])
+            srv_sum = int(round(area * srv["price"]))
+            total += srv_sum
+            lines.append(f"• {srv['title']} ({area:g} {srv['unit']} × {srv['price']:,} сўм) = {srv_sum:,} сўм")
 
         for ext_key in data.get("extras", []):
-            ext = EXTRA_OPTIONS[ext_key]
-            total += ext["price"]
-            lines.append(f"• Қўшимча: {ext['title']} = {ext['price']:,} сўм")
+            ext = EXTRA_OPTIONS.get(ext_key)
+            if ext:
+                total += ext["price"]
+                lines.append(f"• Қўшимча: {ext['title']} = {ext['price']:,} сўм")
 
     elif order_type == "shop":
         for prod_key, qty in data.get("cart", {}).items():
-            prod = SHOP_PRODUCTS[prod_key]
-            item_sum = prod["price"] * qty
-            total += item_sum
-            lines.append(f"• {prod['title']} × {qty} = {item_sum:,} сўм")
+            prod = SHOP_PRODUCTS.get(prod_key)
+            if prod:
+                item_sum = prod["price"] * qty
+                total += item_sum
+                lines.append(f"• {prod['title']} × {qty} = {item_sum:,} сўм")
 
     return total, lines
 
 
 # --- МЕНЮ ВА БОШЛАШ ---
-@router.message(F.text == "🧹 Клининг ва сотув")
+@router.message(CommandStart())
+@router.message(F.text.in_(["🧹 Клининг ва сотув", "🔙 Асосий меню"]))
 async def open_cleaning_menu(message: types.Message, state: FSMContext):
     await state.clear()
     await message.answer(
-        "<b>Клининг хизматлари ва сотув бўлими</b>\nКеракли бўлимни танланг:",
+        "<b>Clean Service Sam — Клининг хизматлари ва сотув бўлими</b>\nКеракли бўлимни танланг:",
         parse_mode="HTML",
         reply_markup=_main_cleaning_menu(),
     )
@@ -291,7 +308,10 @@ async def open_cleaning_menu(message: types.Message, state: FSMContext):
 @router.callback_query(F.data == "cancel_order")
 async def cancel_order_cb(callback: types.CallbackQuery, state: FSMContext):
     await state.clear()
-    await callback.message.edit_text("Буюртма бекор қилинди.")
+    try:
+        await callback.message.edit_text("Буюртма бекор қилинди.")
+    except Exception:
+        pass
     await callback.message.answer("Бўлим менюси:", reply_markup=_main_cleaning_menu())
     await callback.answer()
 
@@ -314,11 +334,18 @@ async def select_cleaning_service(callback: types.CallbackQuery, state: FSMConte
 
     await state.update_data(service_key=srv_key)
     await state.set_state(OrderStates.waiting_area)
-    await callback.message.edit_text(
-        f"Танланди: <b>{srv['title']}</b> ({srv['price']:,} сўм/{srv['unit']})\n\n"
-        f"Майдонни ({srv['unit']}) рақамда киритинг (масалан: <code>75</code>):",
-        parse_mode="HTML",
-    )
+    try:
+        await callback.message.edit_text(
+            f"Танланди: <b>{srv['title']}</b> ({srv['price']:,} сўм/{srv['unit']})\n\n"
+            f"Майдонни ({srv['unit']}) рақамда киритинг (масалан: <code>75</code>):",
+            parse_mode="HTML",
+        )
+    except Exception:
+        await callback.message.answer(
+            f"Танланди: <b>{srv['title']}</b> ({srv['price']:,} сўм/{srv['unit']})\n\n"
+            f"Майдонни ({srv['unit']}) рақамда киритинг (масалан: <code>75</code>):",
+            parse_mode="HTML",
+        )
     await callback.answer()
 
 
@@ -365,13 +392,16 @@ async def toggle_extra(callback: types.CallbackQuery, state: FSMContext):
     await state.update_data(extras=extras)
     total, lines = _calc_order_total({**data, "extras": extras})
     details = "\n".join(lines)
-    await callback.message.edit_text(
-        f"Ҳозирги ҳисоб:\n{details}\n\n"
-        f"<b>Жами: {total:,} сўм</b>\n\n"
-        f"Қўшимча хизматларни белгиланг ёки «Давом этиш» ни босинг:",
-        parse_mode="HTML",
-        reply_markup=_extras_inline_kb(extras),
-    )
+    try:
+        await callback.message.edit_text(
+            f"Ҳозирги ҳисоб:\n{details}\n\n"
+            f"<b>Жами: {total:,} сўм</b>\n\n"
+            f"Қўшимча хизматларни белгиланг ёки «Давом этиш» ни босинг:",
+            parse_mode="HTML",
+            reply_markup=_extras_inline_kb(extras),
+        )
+    except Exception:
+        pass
     await callback.answer()
 
 
@@ -383,7 +413,10 @@ async def extras_done(callback: types.CallbackQuery, state: FSMContext):
         resize_keyboard=True,
         one_time_keyboard=True,
     )
-    await callback.message.delete()
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
     await callback.message.answer(
         "Боғланиш учун телефон рақамингизни юборинг ёки ёзиб қолдиринг:",
         reply_markup=phone_kb,
@@ -416,21 +449,27 @@ async def add_to_cart(callback: types.CallbackQuery, state: FSMContext):
 
     total, lines = _calc_order_total({"order_type": "shop", "cart": cart})
     cart_summary = "\n".join(lines)
-    await callback.message.edit_text(
-        f"🛒 <b>Сават:</b>\n{cart_summary}\n\n<b>Жами: {total:,} сўм</b>",
-        parse_mode="HTML",
-        reply_markup=_shop_inline_kb(cart),
-    )
+    try:
+        await callback.message.edit_text(
+            f"🛒 <b>Сават:</b>\n{cart_summary}\n\n<b>Жами: {total:,} сўм</b>",
+            parse_mode="HTML",
+            reply_markup=_shop_inline_kb(cart),
+        )
+    except Exception:
+        pass
     await callback.answer("Саватга қўшилди")
 
 
 @router.callback_query(F.data == "clear_cart")
 async def clear_cart_cb(callback: types.CallbackQuery, state: FSMContext):
     await state.update_data(cart={})
-    await callback.message.edit_text(
-        "Сават тозаланди. Товар танланг:",
-        reply_markup=_shop_inline_kb({}),
-    )
+    try:
+        await callback.message.edit_text(
+            "Сават тозаланди. Товар танланг:",
+            reply_markup=_shop_inline_kb({}),
+        )
+    except Exception:
+        pass
     await callback.answer()
 
 
@@ -447,7 +486,10 @@ async def checkout_cart_cb(callback: types.CallbackQuery, state: FSMContext):
         resize_keyboard=True,
         one_time_keyboard=True,
     )
-    await callback.message.delete()
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
     await callback.message.answer(
         "Етказиб бериш учун телефон рақамингизни юборинг ёки ёзинг:",
         reply_markup=phone_kb,
@@ -515,6 +557,7 @@ async def finalize_order(message: types.Message, state: FSMContext, bot: Bot):
     try:
         order_id = save_cleaning_order(record)
     except Exception as e:
+        logger.error("SAVE CLEANING ORDER ERROR: %s", e)
         await message.answer(f"❌ Буюртмани базага сақлашда хатолик: <code>{e}</code>", parse_mode="HTML")
         return
 
@@ -549,8 +592,8 @@ async def finalize_order(message: types.Message, state: FSMContext, bot: Bot):
                 parse_mode="HTML",
                 reply_markup=_admin_order_kb(order_id),
             )
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error("SEND ADMIN ORDER ERROR: %s", e)
 
 
 # --- 4. АДМИН СТАТУС БОШҚАРУВИ ВА МИЖОЗ БУЮРТМАЛАРИ ---
@@ -571,7 +614,10 @@ async def change_order_status(callback: types.CallbackQuery, bot: Bot):
 
     label = STATUS_LABELS.get(new_status, new_status)
     updated_text = (callback.message.text or "") + f"\n\n📌 <b>Ҳолат:</b> {label}"
-    await callback.message.edit_text(updated_text, parse_mode="HTML")
+    try:
+        await callback.message.edit_text(updated_text, parse_mode="HTML")
+    except Exception:
+        pass
 
     try:
         await bot.send_message(
