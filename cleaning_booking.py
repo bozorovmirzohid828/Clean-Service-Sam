@@ -530,7 +530,6 @@ async def receive_address(message: types.Message, state: FSMContext):
 
 
 BONUS_MIN_AREA = 50
-BASIC_SERVICE_KEYS = {"basic", "simple", "oddiy", "regular"}
 BONUS_TEXT = "🎁 Бонус (Оддий уборка): Биринчи буюртмага қўшимча балкон/зона тозалаш совға"
 
 
@@ -545,10 +544,10 @@ async def finalize_order(message: types.Message, state: FSMContext, bot: Bot):
     total, lines = _calc_order_total(data)
 
     order_type = data.get("order_type", "cleaning")
-    service_key = (data.get("service_key") or "").lower()
+    service_key = data.get("service_key")
     area = float(data.get("area") or 0)
 
-    if order_type == "cleaning" and service_key in BASIC_SERVICE_KEYS and area >= BONUS_MIN_AREA:
+    if order_type == "cleaning" and service_key == "basic" and area >= BONUS_MIN_AREA:
         lines.append(f"• {BONUS_TEXT}")
 
     items_text = "\n".join(lines)
