@@ -529,6 +529,11 @@ async def receive_address(message: types.Message, state: FSMContext):
     )
 
 
+BONUS_MIN_AREA = 50
+BASIC_SERVICE_KEYS = {"basic", "simple", "oddiy", "regular"}
+BONUS_TEXT = "🎁 Бонус (Оддий уборка): Биринчи буюртмага қўшимча балкон/зона тозалаш совға"
+
+
 @router.message(OrderStates.waiting_date)
 async def finalize_order(message: types.Message, state: FSMContext, bot: Bot):
     preferred_date = (message.text or "").strip()
@@ -538,6 +543,14 @@ async def finalize_order(message: types.Message, state: FSMContext, bot: Bot):
 
     data = await state.get_data()
     total, lines = _calc_order_total(data)
+
+    order_type = data.get("order_type", "cleaning")
+    service_key = (data.get("service_key") or "").lower()
+    area = float(data.get("area") or 0)
+
+    if order_type == "cleaning" and service_key in BASIC_SERVICE_KEYS and area >= BONUS_MIN_AREA:
+        lines.append(f"• {BONUS_TEXT}")
+
     items_text = "\n".join(lines)
     user = message.from_user
 
@@ -545,7 +558,7 @@ async def finalize_order(message: types.Message, state: FSMContext, bot: Bot):
         "user_id": user.id,
         "username": user.username or "",
         "full_name": user.full_name or "Мижоз",
-        "order_type": data.get("order_type", "cleaning"),
+        "order_type": order_type,
         "phone": data["phone"],
         "address": data["address"],
         "preferred_date": preferred_date,
@@ -594,7 +607,6 @@ async def finalize_order(message: types.Message, state: FSMContext, bot: Bot):
             )
         except Exception as e:
             logger.error("SEND ADMIN ORDER ERROR: %s", e)
-
 
 # --- 4. АДМИН СТАТУС БОШҚАРУВИ ВА МИЖОЗ БУЮРТМАЛАРИ ---
 @router.callback_query(F.data.startswith("st:"))
