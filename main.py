@@ -1,3 +1,6 @@
+import asyncio
+import os
+from aiogram import Bot, Dispatcher
 from cleaning_booking import router as cleaning_router
 
 dp = Dispatcher()
