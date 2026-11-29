@@ -557,8 +557,10 @@ def _get_basic_bonus_text(service_key: str | None, area: float | int | None = No
     service_key = data.get("service_key")
     area = float(data.get("area") or 0)
 
-    if order_type == "cleaning" and service_key == "basic" and area >= BONUS_MIN_AREA:
-        lines.append(f"• {BONUS_TEXT}")
+    if order_type == "cleaning":
+        bonus_line = _get_basic_bonus_text(service_key, area)
+        if bonus_line:
+            lines.append(bonus_line)
 
     items_text = "\n".join(lines)
     user = message.from_user
