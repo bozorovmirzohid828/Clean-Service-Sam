@@ -533,13 +533,15 @@ BONUS_MIN_AREA = 50
 BONUS_TEXT = "🎁 Бонус (Оддий уборка): Биринчи буюртмага қўшимча балкон/зона тозалаш совға"
 
 
-@router.message(OrderStates.waiting_date)
-async def finalize_order(message: types.Message, state: FSMContext, bot: Bot):
-    preferred_date = (message.text or "").strip()
-    if not preferred_date:
-        await message.answer("⚠️ Сана ва вақтни киритинг.")
-        return
-
+def _get_basic_bonus_text(service_key: str | None, area: float | int | None = None) -> str:
+    if service_key != "basic":
+        return ""
+    if area is None:
+        return f"\n🎁 <b>Бонус:</b> {BONUS_MIN_AREA} м² ва ундан юқори майдонга қўшимча балкон/зона тозалаш совға"
+    if float(area) >= BONUS_MIN_AREA:
+        return f"\n• {BONUS_TEXT}"
+    return ""
+    
     data = await state.get_data()
     total, lines = _calc_order_total(data)
 
