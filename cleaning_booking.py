@@ -365,18 +365,23 @@ async def receive_area(message: types.Message, state: FSMContext):
 
     data = await state.get_data()
     extras = data.get("extras", [])
+    service_key = data.get("service_key")
     await state.update_data(area=area)
 
     total, lines = _calc_order_total({**data, "area": area})
     details = "\n".join(lines)
+
+    bonus_note = ""
+    if service_key == "basic" and area >= 50:
+        bonus_note = "\n🎁 Бонус (Оддий уборка): Биринчи буюртмага қўшимча балкон/зона тозалаш совға"
+
     await message.answer(
-        f"Ҳозирги ҳисоб:\n{details}\n\n"
+        f"Ҳозирги ҳисоб:\n{details}{bonus_note}\n\n"
         f"<b>Жами: {total:,} сўм</b>\n\n"
         f"Қўшимча хизматлар керак бўлса танланг ёки «Давом этиш» ни босинг:",
         parse_mode="HTML",
         reply_markup=_extras_inline_kb(extras),
     )
-
 
 @router.callback_query(F.data.startswith("toggle_ext:"))
 async def toggle_extra(callback: types.CallbackQuery, state: FSMContext):
